@@ -814,7 +814,6 @@ export default function NatosignViewClient({
       >
         <SimpleGrid columns={{ base: 1, md: 2, lg: 3 }} spacing={6}>
           <InfoItem label="ID" value={envelope.id} />
-          <InfoItem label="UUID" value={envelope.UUID} />
           <InfoItem label="Nome do Arquivo" value={envelope.original_name} />
           <InfoItem
             label="Construtora"
