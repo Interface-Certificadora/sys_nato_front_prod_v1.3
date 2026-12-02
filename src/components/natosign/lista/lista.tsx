@@ -15,6 +15,7 @@ import {
 } from "@chakra-ui/react";
 import { useRouter } from "next/navigation";
 import { FiDownload, FiEdit, FiEye, FiSlash } from "react-icons/fi";
+import TipoAssinaturaBadge from "../TipoAssinaturaBadge";
 
 interface TableComponentNatosignProps {
   dados: natosign.NatosignObjectType;
@@ -143,6 +144,7 @@ export const TableComponentNatosign = ({
             {dados.title || "--"}
           </Text>
         </Tooltip>
+        <TipoAssinaturaBadge tipo={dados.type} />
       </Td>
 
       <Td

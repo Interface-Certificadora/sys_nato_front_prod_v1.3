@@ -40,6 +40,7 @@ import {
 } from "react-icons/fi";
 import { SignatarioCard } from "./SignatarioCard";
 import { PDFViewer } from "./PDFViewer";
+import TipoAssinaturaBadge from "./TipoAssinaturaBadge";
 
 const InfoItem = ({
   label,
@@ -502,6 +503,7 @@ export default function NatosignViewClient({
           <Heading size="md" color="#023147" _dark={{ color: "gray.100" }}>
             Detalhes do Envelope
           </Heading>
+          <TipoAssinaturaBadge tipo={envelope.type} size="md" />
           {cancelado && (
             <Badge
               bg="#DC2626"
