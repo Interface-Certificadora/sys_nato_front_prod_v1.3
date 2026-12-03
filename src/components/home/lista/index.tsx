@@ -13,6 +13,7 @@ import {
   InputLeftElement,
   Select,
   SimpleGrid,
+  Spinner,
   Table,
   Tbody,
   Text,
@@ -23,7 +24,8 @@ import {
   useDisclosure,
 } from "@chakra-ui/react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { POR_PAGINA } from "./config";
 import { ImClock } from "react-icons/im";
 import {
   MdAccountBalance,
@@ -32,7 +34,6 @@ import {
   MdSearch,
   MdTimeline,
 } from "react-icons/md";
-import { SelectPgComponent } from "../imputs/selectPg";
 import Loading from "@/app/loading";
 import { CardComponent } from "./card";
 import { TableComponent } from "./table";
@@ -74,6 +75,7 @@ const FirlterData = async (
   if (Number(financeiro) > 0) filter.push(`financeiro=${financeiro}`);
   if (Number(id) > 0) filter.push(`id=${id}`);
   if (Number(pagina) > 0) filter.push(`pagina=${pagina}`);
+  filter.push(`limite=${POR_PAGINA}`);
 
   const URL =
     filter.length > 0
@@ -214,6 +216,10 @@ export const DadoCompomentList = ({
   const [Pagina, setPagina] = useState<number>(1);
   const [Total, setTotal] = useState<number>(0);
   const [IsLoading, setIsLoading] = useState<boolean>(false);
+  const [CarregandoMais, setCarregandoMais] = useState<boolean>(false);
+  // Lista do botão Now vem de outra consulta: não carrega mais páginas
+  const [ModoNow, setModoNow] = useState<boolean>(false);
+  const fimDaLista = useRef<HTMLDivElement | null>(null);
 
   // Cores responsivas ao tema
   const bgTable = useColorModeValue("gray.50", "gray.800");
@@ -253,6 +259,8 @@ export const DadoCompomentList = ({
     if (dados) {
       setListaDados(dados.data);
       setTotal(dados.total);
+      setPagina(1);
+      setModoNow(false);
     }
   }, [dados]);
 
@@ -260,6 +268,7 @@ export const DadoCompomentList = ({
     if (data && data.data?.length > 0) {
       setListaDados(data.data);
       setTotal(data.total);
+      setModoNow(true);
     }
   }, [data]);
 
@@ -302,7 +311,7 @@ export const DadoCompomentList = ({
   const filtroPrimario = useCallback(async () => {
     setIsLoading(true);
     setPagina(1); // Reset para página 1 ao filtrar
-    if (!ListaDados) return;
+    setModoNow(false);
     const filtro = await FirlterData(
       {
         nome: Nome,
@@ -330,7 +339,6 @@ export const DadoCompomentList = ({
     Financeiro,
     Id,
     session,
-    ListaDados,
   ]);
 
   const HandleFilterBlank = useCallback(async () => {
@@ -342,6 +350,7 @@ export const DadoCompomentList = ({
     setFinanceiro(null);
     setId(null);
     setPagina(1);
+    setModoNow(false);
     const data = await FirlterData(
       {
         nome: null,
@@ -360,29 +369,75 @@ export const DadoCompomentList = ({
     router.refresh();
   }, [session, router]);
 
-  const NextPage = useCallback(
-    async (page: number) => {
-      setIsLoading(true);
-      const data = await FirlterData(
-        {
-          nome: Nome,
-          andamento: Andamento,
-          construtora: Construtora,
-          empreendimento: Empreendimento,
-          financeiro: Financeiro,
-          id: Id,
-          pagina: page,
-        },
-        session
+  const temMais =
+    !ModoNow && !!ListaDados && ListaDados.length < Total;
+
+  // Busca a próxima página e acrescenta no fim da lista
+  const carregarMais = useCallback(async () => {
+    if (CarregandoMais || IsLoading || !temMais) return;
+    setCarregandoMais(true);
+    const proxima = Pagina + 1;
+    const resposta = await FirlterData(
+      {
+        nome: Nome,
+        andamento: Andamento,
+        construtora: Construtora,
+        empreendimento: Empreendimento,
+        financeiro: Financeiro,
+        id: Id,
+        pagina: proxima,
+      },
+      session
+    );
+    if (resposta?.data) {
+      setListaDados((atual) => {
+        // Solicitação nova no meio da rolagem desloca as páginas: sem repetir
+        const ids = new Set((atual ?? []).map((item) => item.id));
+        return [
+          ...(atual ?? []),
+          ...resposta.data.filter(
+            (item: solictacao.SolicitacaoObjectType) => !ids.has(item.id)
+          ),
+        ];
+      });
+      // Página vazia: chegou ao fim mesmo que o total diga outra coisa
+      // (evita pedir páginas vazias sem parar)
+      setTotal(
+        resposta.data.length
+          ? resposta.total
+          : (ListaDados?.length ?? 0)
       );
-      if (data?.data) {
-        setListaDados(data.data);
-        setTotal(data.total);
-      }
-      setIsLoading(false);
-    },
-    [Nome, Andamento, Construtora, Empreendimento, Financeiro, Id, session]
-  );
+      setPagina(proxima);
+    }
+    setCarregandoMais(false);
+  }, [
+    CarregandoMais,
+    IsLoading,
+    temMais,
+    Pagina,
+    ListaDados,
+    Nome,
+    Andamento,
+    Construtora,
+    Empreendimento,
+    Financeiro,
+    Id,
+    session,
+  ]);
+
+  // Carrega mais quando o fim da lista aparece na tela
+  useEffect(() => {
+    const alvo = fimDaLista.current;
+    if (!alvo || !temMais) return;
+    const observador = new IntersectionObserver(
+      (entradas) => {
+        if (entradas[0].isIntersecting) carregarMais();
+      },
+      { rootMargin: "300px" }
+    );
+    observador.observe(alvo);
+    return () => observador.disconnect();
+  }, [carregarMais, temMais]);
 
   return (
     <>
@@ -813,32 +868,33 @@ export const DadoCompomentList = ({
             </Box>
           )}
 
-          {/* Footer com paginação */}
+          {/* Rolagem infinita: o fim da lista dispara o próximo carregamento */}
+          <Box ref={fimDaLista} h="1px" />
           <Flex
             w="full"
-            justifyContent={{ base: "center", md: "space-between" }}
+            justifyContent="center"
             alignItems="center"
             pt={3}
-            flexDir={{ base: "column", md: "row" }}
-            gap={{ base: 2, md: 0 }}
+            gap={2}
+            fontSize={{ base: "sm", md: "md" }}
+            color={textColorSecondary}
           >
-            <Box fontSize={{ base: "sm", md: "md" }} color={textColorSecondary}>
-              Total de registros: {Total}
-            </Box>
-            <Flex
-              gap={2}
-              alignItems="center"
-              fontSize={{ base: "sm", md: "md" }}
-            >
-              <Box color={textColorSecondary}>Páginas:</Box>
-              <SelectPgComponent
-                total={Total || 0}
-                ClientQtd={ListaDados?.length || 0}
-                SelectPage={Pagina}
-                setSelectPage={setPagina}
-                SetVewPage={NextPage}
-              />
-            </Flex>
+            {CarregandoMais ? (
+              <>
+                <Spinner size="sm" />
+                <Box>Carregando mais solicitações...</Box>
+              </>
+            ) : temMais ? (
+              <Button size="sm" variant="ghost" onClick={carregarMais}>
+                Mostrando {ListaDados?.length ?? 0} de {Total} · carregar mais
+              </Button>
+            ) : (
+              <Box>
+                {ListaDados?.length
+                  ? `Mostrando todas as ${ListaDados.length} solicitações`
+                  : "Nenhuma solicitação encontrada"}
+              </Box>
+            )}
           </Flex>
         </Flex>
       )}

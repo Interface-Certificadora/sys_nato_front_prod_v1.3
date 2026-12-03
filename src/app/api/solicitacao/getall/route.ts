@@ -29,6 +29,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     const financeiro = searchParams.get("financeiro");
     const id = searchParams.get("id");
     const pagina = searchParams.get("pagina");
+    const limite = searchParams.get("limite");
 
     let Filter = "";
     if (nome) {
@@ -50,7 +51,10 @@ export async function GET(request: Request): Promise<NextResponse> {
       Filter += `id=${id}&`;
     }
     if (Number(pagina) > 0) {
-      Filter += `pagina=${pagina}`;
+      Filter += `pagina=${pagina}&`;
+    }
+    if (Number(limite) > 0) {
+      Filter += `limite=${limite}&`;
     }
 
     const session = await GetSessionServer();
