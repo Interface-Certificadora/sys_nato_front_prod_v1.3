@@ -1,4 +1,5 @@
 import { DadoCompomentList } from "@/components/home/lista";
+import { POR_PAGINA } from "@/components/home/lista/config";
 import ModalAlertasHome from "@/components/home/ModalAlertasHome";
 import ModalPrimeAsses from "@/components/prime_asses";
 import ModalTermos from "@/components/termos";
@@ -30,7 +31,7 @@ export const metadata: Metadata = {
 const GetListaDados = async (
   session: Session.SessionServer | null
 ): Promise<solictacao.SolicitacaoGetType | null> => {
-  const url = `${process.env.NEXT_PUBLIC_STRAPI_API_URL}/solicitacao`;
+  const url = `${process.env.NEXT_PUBLIC_STRAPI_API_URL}/solicitacao?limite=${POR_PAGINA}`;
   const user = await fetch(url, {
     method: "GET",
     headers: {
