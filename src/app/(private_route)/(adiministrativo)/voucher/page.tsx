@@ -11,7 +11,6 @@ import {
   Badge,
   Box,
   Button,
-  ButtonGroup,
   Container,
   Flex,
   FormControl,
@@ -23,6 +22,7 @@ import {
   Input,
   Select,
   SimpleGrid,
+  Spinner,
   Stack,
   Stat,
   StatLabel,
@@ -40,12 +40,10 @@ import {
   Tooltip,
 } from "@chakra-ui/react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FaBoxOpen,
   FaCheckCircle,
-  FaChevronLeft,
-  FaChevronRight,
   FaLink,
   FaRecycle,
   FaSearch,
@@ -53,6 +51,9 @@ import {
   FaTicketAlt,
   FaUserCheck,
 } from "react-icons/fa";
+
+// Quantidade de vouchers carregados por vez na rolagem infinita
+const POR_PAGINA = 10;
 
 // --- INTERFACES ---
 interface Voucher {
@@ -99,6 +100,10 @@ export default function VoucherPage() {
   });
 
   const [isLoading, setIsLoading] = useState(true);
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  // Filtro da última busca: as próximas páginas seguem o mesmo filtro
+  const filtroAplicado = useRef({ status: "", codigo: "", cliente: "" });
+  const fimDaLista = useRef<HTMLDivElement | null>(null);
   const [isSyncing, setIsSyncing] = useState<number | null>(null);
 
   // --- HOOKS ---
@@ -119,33 +124,31 @@ export default function VoucherPage() {
     const data = await getVoucherStats();
     if (data) setStats(data);
   };
-  const loadData = async (pagina = 1) => {
+  const buscarVouchers = (
+    f: typeof filtroAplicado.current,
+    pagina: number,
+    limite: number
+  ) =>
+    getVouchers({
+      pagina,
+      limite,
+      status: f.status || undefined,
+      codigo: f.codigo || undefined,
+      cliente: f.cliente || undefined,
+    });
+
+  // Primeira página com o filtro atual (filtrar volta ao início)
+  const loadData = async () => {
     setIsLoading(true);
     try {
-      // Chama a Server Action passando filtros e paginação
-      const response = await getVouchers({
-        pagina,
-        limite: 10,
-        status: filters.status || undefined,
-        codigo: filters.codigo || undefined,
-        cliente: filters.cliente || undefined,
-      });
-
-      // Verifica se a resposta veio no formato paginado novo
+      filtroAplicado.current = { ...filters };
+      const response = await buscarVouchers(filters, 1, POR_PAGINA);
       if (response && response.data && response.meta) {
         setVouchers(response.data);
-        setMeta(response.meta);
-      } else if (Array.isArray(response)) {
-        // Fallback para backend antigo (sem paginação)
-        setVouchers(response);
-        setMeta({
-          total: response.length,
-          pagina: 1,
-          limite: response.length,
-          totalPaginas: 1,
-        });
+        setMeta({ ...response.meta, pagina: 1 });
       } else {
         setVouchers([]);
+        setMeta({ total: 0, pagina: 1, limite: POR_PAGINA, totalPaginas: 1 });
       }
     } catch (error: any) {
       console.error(error);
@@ -159,21 +162,78 @@ export default function VoucherPage() {
     }
   };
 
+  // Recarrega tudo o que já está na tela, sem voltar ao topo
+  // (sincronizar muda a ordem da lista, que é por atualização)
+  const recarregarLista = async () => {
+    const response = await buscarVouchers(
+      filtroAplicado.current,
+      1,
+      Math.max(POR_PAGINA, meta.pagina * POR_PAGINA)
+    );
+    if (response && response.data && response.meta) {
+      setVouchers(response.data);
+      setMeta((atual) => ({ ...atual, total: response.meta.total }));
+    }
+  };
+
+  const temMais = vouchers.length < meta.total;
+
+  // Busca a próxima página e acrescenta no fim da lista
+  const carregarMais = useCallback(async () => {
+    if (isLoading || carregandoMais || !temMais) return;
+    setCarregandoMais(true);
+    try {
+      const proxima = meta.pagina + 1;
+      const response = await buscarVouchers(
+        filtroAplicado.current,
+        proxima,
+        POR_PAGINA
+      );
+      const novos: Voucher[] = response?.data ?? [];
+      setVouchers((atual) => {
+        // A lista muda de ordem quando um voucher é atualizado: sem repetir
+        const ids = new Set(atual.map((v) => v.id));
+        return [...atual, ...novos.filter((v) => !ids.has(v.id))];
+      });
+      setMeta((atual) => ({
+        ...atual,
+        pagina: proxima,
+        // Página vazia: chegou ao fim mesmo que o total diga outra coisa
+        total: novos.length
+          ? response.meta?.total ?? atual.total
+          : vouchers.length,
+      }));
+    } catch (error) {
+      console.error("Erro ao carregar mais vouchers:", error);
+    } finally {
+      setCarregandoMais(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, carregandoMais, temMais, meta.pagina, vouchers.length]);
+
+  // Carrega mais quando o fim da lista aparece na tela
+  useEffect(() => {
+    const alvo = fimDaLista.current;
+    if (!alvo || !temMais) return;
+    const observador = new IntersectionObserver(
+      (entradas) => {
+        if (entradas[0].isIntersecting) carregarMais();
+      },
+      { rootMargin: "300px" }
+    );
+    observador.observe(alvo);
+    return () => observador.disconnect();
+  }, [carregarMais, temMais]);
+
   // Carrega dados iniciais
   useEffect(() => {
-    loadData(1);
+    loadData();
     loadStats();
   }, []);
 
   // --- HANDLERS ---
   const handleFilterSubmit = () => {
-    loadData(1);
-  };
-
-  const handlePageChange = (novaPagina: number) => {
-    if (novaPagina > 0 && novaPagina <= meta.totalPaginas) {
-      loadData(novaPagina);
-    }
+    loadData();
   };
 
   const handleSync = async (id: number) => {
@@ -189,7 +249,7 @@ export default function VoucherPage() {
         toast({ title: "Info", description: data.msg, status: "info" });
       }
 
-      await loadData(meta.pagina); // Recarrega mantendo a página atual
+      await recarregarLista(); // Recarrega mantendo o que já foi carregado
       loadStats();
     } catch (error: any) {
       toast({ title: "Erro", description: error.message, status: "error" });
@@ -249,13 +309,13 @@ export default function VoucherPage() {
       <ImportVoucherModal
         isOpen={importModal.isOpen}
         onClose={importModal.onClose}
-        onSuccess={() => loadData(1)}
+        onSuccess={() => loadData()}
       />
 
       <LinkVoucherModal
         isOpen={linkModal.isOpen}
         onClose={linkModal.onClose}
-        onSuccess={() => loadData(1)}
+        onSuccess={() => loadData()}
       />
 
       {/* ESTATÍSTICAS */}
@@ -466,35 +526,31 @@ export default function VoucherPage() {
           </Tbody>
         </Table>
 
-        {/* RODAPÉ DA PAGINAÇÃO */}
+        {/* Rolagem infinita: o fim da lista dispara o próximo carregamento */}
+        <Box ref={fimDaLista} h="1px" />
         {meta.total > 0 && (
           <Flex
-            justify="space-between"
+            justify="center"
             align="center"
+            gap={2}
             p={4}
             borderTopWidth="1px"
             borderColor={borderColor}
+            fontSize="sm"
+            color="gray.500"
           >
-            <Text fontSize="sm" color="gray.500">
-              Página {meta.pagina} de {meta.totalPaginas} (Total: {meta.total})
-            </Text>
-            <ButtonGroup size="sm" isAttached variant="outline">
-              <IconButton
-                aria-label="Anterior"
-                icon={<FaChevronLeft />}
-                isDisabled={meta.pagina === 1}
-                onClick={() => handlePageChange(meta.pagina - 1)}
-              />
-              <Button isDisabled pointerEvents="none" fontWeight="bold">
-                {meta.pagina}
+            {carregandoMais ? (
+              <>
+                <Spinner size="sm" />
+                <Text>Carregando mais vouchers...</Text>
+              </>
+            ) : temMais ? (
+              <Button size="sm" variant="ghost" onClick={carregarMais}>
+                Mostrando {vouchers.length} de {meta.total} · carregar mais
               </Button>
-              <IconButton
-                aria-label="Próximo"
-                icon={<FaChevronRight />}
-                isDisabled={meta.pagina >= meta.totalPaginas}
-                onClick={() => handlePageChange(meta.pagina + 1)}
-              />
-            </ButtonGroup>
+            ) : (
+              <Text>Mostrando todos os {vouchers.length} vouchers</Text>
+            )}
           </Flex>
         )}
       </Box>
