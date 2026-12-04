@@ -20,6 +20,7 @@ import {
   ModalOverlay,
   Progress,
   Select,
+  Spinner,
   SimpleGrid,
   Skeleton,
   Stack,
@@ -28,7 +29,7 @@ import {
   useDisclosure,
   useToast,
 } from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FiDownload, FiEye } from "react-icons/fi";
 import {
   MdClear,
@@ -74,7 +75,8 @@ interface NatodocClientProps {
   imobiliarias: { id: number; fantasia: string }[];
 }
 
-const LIMITE = 20;
+// Quantidade de documentos carregados por vez na rolagem infinita
+const LIMITE = 10;
 
 const statusEnvelope: Record<string, { label: string; color: string }> = {
   new: { label: "Novo", color: "blue" },
@@ -141,6 +143,10 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
   const [total, setTotal] = useState(0);
   const [pagina, setPagina] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  // Filtro da última busca: as próximas páginas seguem o mesmo filtro
+  const filtroAplicado = useRef({ nome: "", status: "", imobiliaria_id: "" });
+  const fimDaLista = useRef<HTMLDivElement | null>(null);
   const [filtros, setFiltros] = useState({
     nome: "",
     status: "",
@@ -151,8 +157,13 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
   const toast = useToast();
 
   const buscar = useCallback(
-    async (paginaAlvo: number, f: typeof filtros) => {
-      setLoading(true);
+    // acumular: acrescenta no fim da lista (rolagem infinita)
+    async (paginaAlvo: number, f: typeof filtros, acumular = false) => {
+      if (acumular) setCarregandoMais(true);
+      else {
+        setLoading(true);
+        filtroAplicado.current = f;
+      }
       try {
         const params = new URLSearchParams({
           page: String(paginaAlvo),
@@ -167,8 +178,23 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
         if (!response.ok) {
           throw new Error(retorno.message || "Erro ao buscar documentos");
         }
-        setDados(retorno.data ?? []);
-        setTotal(retorno.total ?? 0);
+        const novos: EnvelopeNatodoc[] = retorno.data ?? [];
+        if (acumular) {
+          setDados((atual) => {
+            // Envelope novo no meio da rolagem desloca as páginas: sem repetir
+            const ids = new Set(atual.map((item) => item.id));
+            const lista = [
+              ...atual,
+              ...novos.filter((item) => !ids.has(item.id)),
+            ];
+            // Página vazia: chegou ao fim mesmo que o total diga outra coisa
+            setTotal(novos.length ? retorno.total ?? 0 : lista.length);
+            return lista;
+          });
+        } else {
+          setDados(novos);
+          setTotal(retorno.total ?? 0);
+        }
         setPagina(paginaAlvo);
       } catch (error: any) {
         toast({
@@ -179,7 +205,8 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
           isClosable: true,
         });
       } finally {
-        setLoading(false);
+        if (acumular) setCarregandoMais(false);
+        else setLoading(false);
       }
     },
     [toast]
@@ -200,7 +227,26 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
     detalhe.onOpen();
   };
 
-  const totalPaginas = Math.max(1, Math.ceil(total / LIMITE));
+  const temMais = dados.length < total;
+
+  const carregarMais = useCallback(() => {
+    if (loading || carregandoMais || !temMais) return;
+    buscar(pagina + 1, filtroAplicado.current, true);
+  }, [loading, carregandoMais, temMais, pagina, buscar]);
+
+  // Carrega mais quando o fim da lista aparece na tela
+  useEffect(() => {
+    const alvo = fimDaLista.current;
+    if (!alvo || !temMais) return;
+    const observador = new IntersectionObserver(
+      (entradas) => {
+        if (entradas[0].isIntersecting) carregarMais();
+      },
+      { rootMargin: "300px" }
+    );
+    observador.observe(alvo);
+    return () => observador.disconnect();
+  }, [carregarMais, temMais]);
 
   return (
     <Box
@@ -250,7 +296,7 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
             leftIcon={<MdRefresh />}
             variant="outline"
             colorScheme="green"
-            onClick={() => buscar(pagina, filtros)}
+            onClick={() => buscar(1, filtroAplicado.current)}
             isLoading={loading}
           >
             Atualizar
@@ -461,26 +507,29 @@ export default function NatodocClient({ imobiliarias }: NatodocClientProps) {
           </Stack>
         )}
 
-        {/* Paginação */}
-        {totalPaginas > 1 && (
-          <Flex justify="center" align="center" gap={4}>
-            <Button
-              size="sm"
-              onClick={() => buscar(pagina - 1, filtros)}
-              isDisabled={pagina <= 1 || loading}
-            >
-              Anterior
-            </Button>
-            <Text fontSize="sm">
-              Página {pagina} de {totalPaginas}
-            </Text>
-            <Button
-              size="sm"
-              onClick={() => buscar(pagina + 1, filtros)}
-              isDisabled={pagina >= totalPaginas || loading}
-            >
-              Próxima
-            </Button>
+        {/* Rolagem infinita: o fim da lista dispara o próximo carregamento */}
+        <Box ref={fimDaLista} h="1px" />
+        {!loading && dados.length > 0 && (
+          <Flex
+            justify="center"
+            align="center"
+            gap={2}
+            fontSize="sm"
+            color="gray.600"
+            _dark={{ color: "gray.400" }}
+          >
+            {carregandoMais ? (
+              <>
+                <Spinner size="sm" />
+                <Text>Carregando mais documentos...</Text>
+              </>
+            ) : temMais ? (
+              <Button size="sm" variant="ghost" onClick={carregarMais}>
+                Mostrando {dados.length} de {total} · carregar mais
+              </Button>
+            ) : (
+              <Text>Mostrando todos os {dados.length} documentos</Text>
+            )}
           </Flex>
         )}
       </VStack>
