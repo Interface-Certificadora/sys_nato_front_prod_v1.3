@@ -1,4 +1,5 @@
 import { DadoCompomentList } from "@/components/direto/lista";
+import { POR_PAGINA } from "@/components/direto/lista/config";
 import ModalPrimeAsses from "@/components/prime_asses";
 import ModalTermos from "@/components/termos";
 import { GetSessionServer } from "@/lib/auth_confg";
@@ -28,7 +29,10 @@ const GetListaDados = async (
   searchParams: Record<string, string>
 ): Promise<any | null> => {
   // Converte os objetos de busca em Query Strings (?nome=VINI&pg_andamento=PAGO...)
-  const query = new URLSearchParams(searchParams).toString();
+  const query = new URLSearchParams({
+    ...searchParams,
+    limite: String(POR_PAGINA),
+  }).toString();
   const url = `${process.env.NEXT_PUBLIC_STRAPI_API_URL}/direto?${query}`;
 
   const user = await fetch(url, {

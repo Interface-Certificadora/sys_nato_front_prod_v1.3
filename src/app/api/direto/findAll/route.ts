@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
     const id = searchParams.get("id");
     const pagina = searchParams.get("pagina");
     const pg_andamento = searchParams.get("pg_andamento");
+    const limite = searchParams.get("limite");
 
     const filter = new URLSearchParams({
       ...(nome && { nome: nome }),
@@ -31,6 +32,7 @@ export async function GET(request: NextRequest) {
       ...(id && { id: id }),
       ...(pagina && { pagina: pagina }),
       ...(pg_andamento && { pg_andamento: pg_andamento }),
+      ...(limite && { limite: limite }),
     });
 
     const temFiltroAtivo =
@@ -40,7 +42,8 @@ export async function GET(request: NextRequest) {
       financeiro ||
       id ||
       pagina ||
-      pg_andamento;
+      pg_andamento ||
+      limite;
 
     const url = temFiltroAtivo
       ? `${process.env.NEXT_PUBLIC_STRAPI_API_URL}/direto?${filter}`
