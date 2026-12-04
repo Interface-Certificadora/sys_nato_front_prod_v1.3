@@ -10,6 +10,7 @@ import {
   InputLeftElement,
   Select,
   SimpleGrid,
+  Spinner,
   Table,
   Tbody,
   Text,
@@ -19,9 +20,9 @@ import {
   useColorModeValue,
   useToast,
 } from "@chakra-ui/react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ImClock } from "react-icons/im";
-import { SelectPgComponent } from "../imputs/selectPg";
+import { POR_PAGINA } from "./config";
 import { CardComponentHome } from "./card";
 import { TableComponent } from "./table";
 import { TableRowsSkeleton, CardSkeleton } from "./skeleton";
@@ -64,7 +65,7 @@ const fetchFinanceiroAll = async () => {
 
 const RequestDataBlank = async () => {
   try {
-    const req = await fetch(`/api/direto/findAll`);
+    const req = await fetch(`/api/direto/findAll?limite=${POR_PAGINA}`);
     const data = await req.json();
     return data;
   } catch (error) {
@@ -73,7 +74,7 @@ const RequestDataBlank = async () => {
   }
 };
 
-const RequestDataFilter = async (filter: {
+type FiltroDireto = {
   id?: number;
   nome?: string;
   andamento?: string;
@@ -81,7 +82,9 @@ const RequestDataFilter = async (filter: {
   financeiro?: number;
   pagina?: number;
   pg_andamento?: string;
-}) => {
+};
+
+const RequestDataFilter = async (filter: FiltroDireto) => {
   try {
     const params: Record<string, string> = {};
     if (filter.id !== undefined && filter.id !== null)
@@ -95,6 +98,7 @@ const RequestDataFilter = async (filter: {
     if (filter.pagina !== undefined && filter.pagina !== null)
       params.pagina = String(filter.pagina);
     if (filter.pg_andamento) params.pg_andamento = filter.pg_andamento;
+    params.limite = String(POR_PAGINA);
 
     const req = await fetch(
       `/api/direto/findAll?${new URLSearchParams(params).toString()}`
@@ -123,8 +127,11 @@ export const DadoCompomentList = ({
   const [Id, setId] = useState<number | null>(null);
   const [Pagina, setPagina] = useState<number>(1);
   const [Total, setTotal] = useState<number>(0);
-  const [PagAtual, setPagAtual] = useState<number>(1);
   const [IsLoading, setIsLoading] = useState<boolean>(false);
+  const [CarregandoMais, setCarregandoMais] = useState<boolean>(false);
+  // Filtro da última busca: as próximas páginas seguem o mesmo filtro
+  const filtroAplicado = useRef<FiltroDireto>({});
+  const fimDaLista = useRef<HTMLDivElement | null>(null);
   const [ShowSkeleton, setShowSkeleton] = useState<boolean>(false);
   const [isMobile, setIsMobile] = useState(false);
 
@@ -175,8 +182,8 @@ export const DadoCompomentList = ({
   useEffect(() => {
     setListaDados(dados?.data || []);
     setTotal(dados?.total || 0);
-    setPagAtual(dados?.pagina || 1);
-    setPagina(dados?.pagina || 1);
+    setPagina(1);
+    filtroAplicado.current = {};
     if (session?.user) {
       (async () => {
         try {
@@ -223,18 +230,19 @@ export const DadoCompomentList = ({
 
       const andamentoParaApi = Andamento === "TODOS" ? null : Andamento;
 
-      const data = await RequestDataFilter({
+      const filtro: FiltroDireto = {
         ...(Id && { id: Id }),
         ...(Nome && { nome: Nome }),
         ...(andamentoParaApi && { andamento: andamentoParaApi }),
         ...(Empreendimento && { empreendimento: Empreendimento }),
         ...(Financeiro && { financeiro: Financeiro }),
         ...(PgFilter !== "" && { pg_andamento: PgFilter }),
-      });
+      };
+      const data = await RequestDataFilter(filtro);
+      filtroAplicado.current = filtro;
       setListaDados(data.data);
       setTotal(data.total);
-      setPagAtual(data.pagina);
-      setPagina(data.pagina);
+      setPagina(1);
     } catch (error) {
       console.error("Erro ao buscar dados:", error);
     } finally {
@@ -252,11 +260,11 @@ export const DadoCompomentList = ({
       setId(null);
       setPgFilter("");
       setPagina(1);
+      filtroAplicado.current = {};
       const data = await RequestDataBlank();
       setListaDados(data.data);
       setTotal(data.total);
-      setPagAtual(data.pagina);
-      setPagina(data.pagina);
+      setPagina(1);
     } catch (error) {
       console.error("Erro ao limpar filtros:", error);
     } finally {
@@ -264,22 +272,55 @@ export const DadoCompomentList = ({
     }
   };
 
-  const NextPage = async () => {
+  const temMais = !!ListaDados && ListaDados.length < Total;
+
+  // Busca a próxima página (com o filtro aplicado) e acrescenta no fim
+  const carregarMais = useCallback(async () => {
+    if (CarregandoMais || IsLoading || !temMais) return;
+    setCarregandoMais(true);
     try {
-      setIsLoading(true);
-      const data = await RequestDataFilter({
-        pagina: Pagina,
+      const proxima = Pagina + 1;
+      const resposta = await RequestDataFilter({
+        ...filtroAplicado.current,
+        pagina: proxima,
       });
-      setListaDados(data.data);
-      setTotal(data.total);
-      setPagAtual(data.pagina);
-      setPagina(data.pagina);
+      if (resposta?.data) {
+        setListaDados((atual) => {
+          // Venda nova no meio da rolagem desloca as páginas: sem repetir
+          const ids = new Set((atual ?? []).map((item) => item.id));
+          return [
+            ...(atual ?? []),
+            ...resposta.data.filter(
+              (item: solictacao.SolicitacaoObjectType) => !ids.has(item.id)
+            ),
+          ];
+        });
+        // Página vazia: chegou ao fim mesmo que o total diga outra coisa
+        setTotal(
+          resposta.data.length ? resposta.total : ListaDados?.length ?? 0
+        );
+        setPagina(proxima);
+      }
     } catch (error) {
-      console.error("Erro ao navegar para próxima página:", error);
+      console.error("Erro ao carregar mais registros:", error);
     } finally {
-      setIsLoading(false);
+      setCarregandoMais(false);
     }
-  };
+  }, [CarregandoMais, IsLoading, temMais, Pagina, ListaDados]);
+
+  // Carrega mais quando o fim da lista aparece na tela
+  useEffect(() => {
+    const alvo = fimDaLista.current;
+    if (!alvo || !temMais) return;
+    const observador = new IntersectionObserver(
+      (entradas) => {
+        if (entradas[0].isIntersecting) carregarMais();
+      },
+      { rootMargin: "300px" }
+    );
+    observador.observe(alvo);
+    return () => observador.disconnect();
+  }, [carregarMais, temMais]);
 
   return (
     <>
@@ -757,32 +798,33 @@ export const DadoCompomentList = ({
             </Box>
           )}
 
-          {/* Footer de Paginação */}
+          {/* Rolagem infinita: o fim da lista dispara o próximo carregamento */}
+          <Box ref={fimDaLista} h="1px" />
           <Flex
             w="full"
-            justifyContent={{ base: "center", md: "space-between" }}
+            justifyContent="center"
             alignItems="center"
             pt={3}
-            flexDir={{ base: "column", md: "row" }}
-            gap={{ base: 2, md: 0 }}
+            gap={2}
+            fontSize={{ base: "sm", md: "md" }}
+            color={textColorSecondary}
           >
-            <Box fontSize={{ base: "sm", md: "md" }} color={textColorSecondary}>
-              Total de registros: {Total}
-            </Box>
-            <Flex
-              gap={2}
-              alignItems="center"
-              fontSize={{ base: "sm", md: "md" }}
-            >
-              <Box color={textColorSecondary}>Páginas:</Box>
-              <SelectPgComponent
-                total={Total || 0}
-                ClientQtd={ListaDados?.length || 0}
-                SelectPage={Pagina}
-                setSelectPage={setPagina}
-                SetVewPage={NextPage}
-              />
-            </Flex>
+            {CarregandoMais ? (
+              <>
+                <Spinner size="sm" />
+                <Box>Carregando mais registros...</Box>
+              </>
+            ) : temMais ? (
+              <Button size="sm" variant="ghost" onClick={carregarMais}>
+                Mostrando {ListaDados?.length ?? 0} de {Total} · carregar mais
+              </Button>
+            ) : (
+              <Box>
+                {ListaDados?.length
+                  ? `Mostrando todos os ${ListaDados.length} registros`
+                  : "Nenhum registro encontrado"}
+              </Box>
+            )}
           </Flex>
         </Flex>
       </Box>
