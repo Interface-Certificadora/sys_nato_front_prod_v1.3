@@ -1,6 +1,5 @@
 "use client";
 import Loading from "@/app/loading";
-import { SelectPgComponent } from "@/components/home/imputs/selectPg";
 import { Session, SessionServer } from "@/types/session";
 import {
   Box,
@@ -13,6 +12,7 @@ import {
   InputLeftElement,
   Select,
   SimpleGrid,
+  Spinner,
   Table,
   Tbody,
   Text,
@@ -22,9 +22,10 @@ import {
   VStack,
   useColorModeValue,
 } from "@chakra-ui/react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MdBadge, MdSearch } from "react-icons/md";
 import { TableComponentNatosign } from "./lista";
+import { POR_PAGINA } from "./config";
 
 interface DadoCompomentListProps {
   dados: natosign.NatosignGetType | null;
@@ -43,6 +44,7 @@ const FirlterData = async (
   if (pagina) params.append("page", pagina.toString());
   if (data_inicio) params.append("data_inicio", data_inicio);
   if (data_fim) params.append("data_fim", data_fim);
+  params.append("limit", String(POR_PAGINA));
 
   const URL = `/api/intelesign/list?${params.toString()}`;
 
@@ -115,11 +117,17 @@ export const DadoCompomentListNatosign = ({
   const [dataFim, setDataFim] = useState<string | null>(null);
   const [id, setId] = useState<string | null>(null);
   const [pagina, setPagina] = useState<number>(1);
+  const [CarregandoMais, setCarregandoMais] = useState<boolean>(false);
+  // Filtro da última busca: as próximas páginas seguem o mesmo filtro
+  const filtroAplicado = useRef<Record<string, any>>({});
+  const fimDaLista = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (dados) {
       setListaDados(dados.data);
       setTotal(dados.total);
+      setPagina(1);
+      filtroAplicado.current = {};
     }
 
     if (session?.user) {
@@ -135,18 +143,16 @@ export const DadoCompomentListNatosign = ({
 
   const filtroPrimario = async () => {
     setIsLoading(true);
-    const filtro = await FirlterData(
-      {
-        nome: nome,
-        status: status,
-        cca_id: ccaId,
-        id: id,
-        pagina: 1,
-        data_inicio: dataInicio,
-        data_fim: dataFim,
-      },
-      session
-    );
+    const aplicado = {
+      nome: nome,
+      status: status,
+      cca_id: ccaId,
+      id: id,
+      data_inicio: dataInicio,
+      data_fim: dataFim,
+    };
+    filtroAplicado.current = aplicado;
+    const filtro = await FirlterData({ ...aplicado, pagina: 1 }, session);
 
     if (filtro && filtro.data && filtro.data.length > 0) {
       setListaDados(filtro.data);
@@ -168,6 +174,7 @@ export const DadoCompomentListNatosign = ({
     setDataInicio(null);
     setDataFim(null);
     setPagina(1);
+    filtroAplicado.current = {};
 
     const dadosIniciais = await FirlterData({}, session);
     if (dadosIniciais && dadosIniciais.data) {
@@ -177,30 +184,55 @@ export const DadoCompomentListNatosign = ({
     setIsLoading(false);
   };
 
-  const irParaPagina = async (novaPagina: number) => {
-    setIsLoading(true);
-    setPagina(novaPagina); // Atualiza o estado da página atual
+  const temMais = !!ListaDados && ListaDados.length < Total;
 
-    const data = await FirlterData(
-      {
-        // Envia os filtros atuais junto com a nova página
-        nome: nome,
-        status: status,
-        cca_id: ccaId,
-        id: id,
-        pagina: novaPagina,
-        data_inicio: dataInicio,
-        data_fim: dataFim,
-      },
-      session
-    );
-
-    if (data && data.data) {
-      setListaDados(data.data);
-      setTotal(data.total);
+  // Busca a próxima página (com o filtro aplicado) e acrescenta no fim
+  const carregarMais = useCallback(async () => {
+    if (CarregandoMais || IsLoading || !temMais) return;
+    setCarregandoMais(true);
+    try {
+      const proxima = pagina + 1;
+      const resposta = await FirlterData(
+        { ...filtroAplicado.current, pagina: proxima },
+        session
+      );
+      if (resposta?.data) {
+        setListaDados((atual) => {
+          // Envelope novo no meio da rolagem desloca as páginas: sem repetir
+          const ids = new Set((atual ?? []).map((item) => item.id));
+          return [
+            ...(atual ?? []),
+            ...resposta.data.filter(
+              (item: natosign.NatosignObjectType) => !ids.has(item.id)
+            ),
+          ];
+        });
+        // Página vazia: chegou ao fim mesmo que o total diga outra coisa
+        setTotal(
+          resposta.data.length ? resposta.total : ListaDados?.length ?? 0
+        );
+        setPagina(proxima);
+      }
+    } catch (error) {
+      console.error("Erro ao carregar mais envelopes:", error);
+    } finally {
+      setCarregandoMais(false);
     }
-    setIsLoading(false);
-  };
+  }, [CarregandoMais, IsLoading, temMais, pagina, ListaDados, session]);
+
+  // Carrega mais quando o fim da lista aparece na tela
+  useEffect(() => {
+    const alvo = fimDaLista.current;
+    if (!alvo || !temMais) return;
+    const observador = new IntersectionObserver(
+      (entradas) => {
+        if (entradas[0].isIntersecting) carregarMais();
+      },
+      { rootMargin: "300px" }
+    );
+    observador.observe(alvo);
+    return () => observador.disconnect();
+  }, [carregarMais, temMais]);
 
   const temFiltrosAtivos = Boolean(
     nome || status || ccaId || id || dataInicio || dataFim
@@ -590,34 +622,32 @@ export const DadoCompomentListNatosign = ({
             </Table>
           </Box>
 
-          {/* Paginação */}
+          {/* Rolagem infinita: o fim da lista dispara o próximo carregamento */}
+          <Box ref={fimDaLista} h="1px" />
           {ListaDados && ListaDados.length > 0 && (
             <Flex
-              mt={{ base: 4, md: 5 }}
               px={{ base: 4, md: 6 }}
-              pb={{ base: 4, md: 5 }}
-              direction={{ base: "column", md: "row" }}
-              justify="space-between"
-              gap={{ base: 3, md: 4 }}
-              align={{ base: "flex-start", md: "center" }}
+              py={{ base: 3, md: 4 }}
+              justify="center"
+              align="center"
+              gap={2}
               bg="gray.50"
               _dark={{ bg: "gray.900" }}
+              fontSize="sm"
+              color={infoTextColor}
             >
-              <Text fontSize="sm" color={infoTextColor}>
-                Total de registros: {Total}
-              </Text>
-              <Flex gap={3} align="center" wrap="wrap">
-                <Text fontSize="sm" color={infoTextColor}>
-                  Páginas:
-                </Text>
-                <SelectPgComponent
-                  total={Total || 0}
-                  ClientQtd={dados?.data.length || 0}
-                  SelectPage={pagina}
-                  setSelectPage={setPagina}
-                  SetVewPage={irParaPagina}
-                />
-              </Flex>
+              {CarregandoMais ? (
+                <>
+                  <Spinner size="sm" />
+                  <Text>Carregando mais envelopes...</Text>
+                </>
+              ) : temMais ? (
+                <Button size="sm" variant="ghost" onClick={carregarMais}>
+                  Mostrando {ListaDados.length} de {Total} · carregar mais
+                </Button>
+              ) : (
+                <Text>Mostrando todos os {ListaDados.length} envelopes</Text>
+              )}
             </Flex>
           )}
         </Box>

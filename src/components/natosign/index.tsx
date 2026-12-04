@@ -12,6 +12,7 @@ import NextLink from "next/link";
 import { redirect } from "next/navigation";
 import { FaSignature } from "react-icons/fa";
 import { DadoCompomentListNatosign } from "./lista";
+import { POR_PAGINA } from "./lista/config";
 import { Session } from "@/types/session";
 
 /**
@@ -22,7 +23,7 @@ const GetListaDados = async (
 ): Promise<natosign.NatosignGetType | null> => {
   const Financeiras = session?.user?.Financeira.map((item: any) => item.id);
 
-  const url = `${process.env.NEXT_PUBLIC_STRAPI_API_URL}/intelesign?cca_id=${Financeiras}`;
+  const url = `${process.env.NEXT_PUBLIC_STRAPI_API_URL}/intelesign?cca_id=${Financeiras}&limit=${POR_PAGINA}`;
   const user = await fetch(url, {
     method: "GET",
     headers: {
