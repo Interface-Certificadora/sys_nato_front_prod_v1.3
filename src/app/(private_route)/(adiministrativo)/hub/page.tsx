@@ -13,7 +13,7 @@ import {
 } from "@chakra-ui/react";
 import NextLink from "next/link";
 // Adicionamos FaTicketAlt para o ícone do voucher
-import { FaMapMarkedAlt, FaTicketAlt } from "react-icons/fa";
+import { FaBullhorn, FaMapMarkedAlt, FaTicketAlt } from "react-icons/fa";
 
 /**
  * Componente de Card
@@ -111,6 +111,15 @@ export default function MenuGrid() {
           icon={FaTicketAlt}
           href="/voucher"
           colorScheme="#D69E2E"
+        />
+
+        {/* Card 3: Comunicados */}
+        <MenuCard
+          title="Comunicados"
+          description="Envie imagem ou vídeo para os usuários verem ao entrar no sistema."
+          icon={FaBullhorn}
+          href="/comunicados"
+          colorScheme="#3182CE"
         />
       </SimpleGrid>
     </Box>
