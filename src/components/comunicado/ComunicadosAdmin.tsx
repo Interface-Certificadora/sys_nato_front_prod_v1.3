@@ -9,6 +9,8 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
+  CheckboxGroup,
   Container,
   Flex,
   FormControl,
@@ -24,6 +26,7 @@ import {
   ModalBody,
   ModalCloseButton,
   ModalContent,
+  ModalFooter,
   ModalHeader,
   ModalOverlay,
   SimpleGrid,
@@ -38,8 +41,9 @@ import {
   VStack,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FiEye, FiTrash2, FiUpload, FiVideo } from "react-icons/fi";
+import { FiEdit2, FiEye, FiTrash2, FiUpload, FiVideo } from "react-icons/fi";
 import { MdCampaign } from "react-icons/md";
+import { HierarquiaOptions } from "@/data/hierarquia";
 import ComunicadoConteudo from "./ComunicadoConteudo";
 import type { Comunicado } from "./types";
 
@@ -47,7 +51,86 @@ const MAX_MB = 100;
 const ACEITOS =
   "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime";
 
-/** Tela do admin: cria, ativa/desativa e exclui comunicados. */
+const nomePerfil = (p: string) =>
+  HierarquiaOptions.find((h) => h.param === p)?.Label ?? p;
+
+// Coluna date chega como "2026-12-22T00:00:00.000Z": usa só o dia
+const dia = (v?: string | null) => (v ? v.slice(0, 10) : "");
+const diaBr = (v?: string | null) =>
+  v ? v.slice(0, 10).split("-").reverse().join("/") : "";
+const hoje = () =>
+  new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+
+/** Situação exibida na lista: desativado, agendado, encerrado ou no ar */
+const situacao = (c: Comunicado) => {
+  if (!c.ativo) return { texto: "Desativado", cor: "gray" };
+  if (c.inicioEm && dia(c.inicioEm) > hoje())
+    return { texto: `Agendado · ${diaBr(c.inicioEm)}`, cor: "purple" };
+  if (c.fimEm && dia(c.fimEm) < hoje())
+    return { texto: "Encerrado", cor: "orange" };
+  return { texto: "No ar", cor: "green" };
+};
+
+type Agenda = { inicioEm: string; fimEm: string; perfis: string[] };
+
+/** Período e público do comunicado (usado no cadastro e na edição) */
+function CamposAgenda({
+  valor,
+  onChange,
+}: {
+  valor: Agenda;
+  onChange: (v: Agenda) => void;
+}) {
+  return (
+    <Stack spacing={4}>
+      <SimpleGrid columns={2} spacing={3}>
+        <FormControl>
+          <FormLabel>Mostrar a partir de</FormLabel>
+          <Input
+            type="date"
+            value={valor.inicioEm}
+            onChange={(e) => onChange({ ...valor, inicioEm: e.target.value })}
+          />
+          <FormHelperText>Vazio: a partir de agora</FormHelperText>
+        </FormControl>
+        <FormControl>
+          <FormLabel>Mostrar até</FormLabel>
+          <Input
+            type="date"
+            value={valor.fimEm}
+            min={valor.inicioEm || undefined}
+            onChange={(e) => onChange({ ...valor, fimEm: e.target.value })}
+          />
+          <FormHelperText>Vazio: sem data para acabar</FormHelperText>
+        </FormControl>
+      </SimpleGrid>
+      <FormControl>
+        <FormLabel>Quem vê</FormLabel>
+        <CheckboxGroup
+          colorScheme="green"
+          value={valor.perfis}
+          onChange={(v) => onChange({ ...valor, perfis: v as string[] })}
+        >
+          <SimpleGrid columns={{ base: 2, sm: 3 }} spacing={2}>
+            {HierarquiaOptions.map((h) => (
+              <Checkbox key={h.param} value={h.param}>
+                {h.Label}
+              </Checkbox>
+            ))}
+          </SimpleGrid>
+        </CheckboxGroup>
+        <FormHelperText>Nenhum marcado: todos os usuários</FormHelperText>
+      </FormControl>
+    </Stack>
+  );
+}
+
+const AGENDA_VAZIA: Agenda = { inicioEm: "", fimEm: "", perfis: [] };
+
+const periodoValido = (a: Agenda) =>
+  !(a.inicioEm && a.fimEm && a.fimEm < a.inicioEm);
+
+/** Tela do admin: cria, edita, ativa/desativa e exclui comunicados. */
 export default function ComunicadosAdmin() {
   const toast = useToast();
   const [lista, setLista] = useState<Comunicado[]>([]);
@@ -56,11 +139,19 @@ export default function ComunicadosAdmin() {
   const [titulo, setTitulo] = useState("");
   const [descricao, setDescricao] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  const [agenda, setAgenda] = useState<Agenda>(AGENDA_VAZIA);
   const [previa, setPrevia] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const inputArquivo = useRef<HTMLInputElement | null>(null);
 
   const [visualizar, setVisualizar] = useState<Comunicado | null>(null);
+  const [editando, setEditando] = useState<Comunicado | null>(null);
+  const [edicao, setEdicao] = useState({
+    titulo: "",
+    descricao: "",
+    ...AGENDA_VAZIA,
+  });
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const [excluir, setExcluir] = useState<Comunicado | null>(null);
   const confirmar = useDisclosure();
   const cancelarRef = useRef<HTMLButtonElement | null>(null);
@@ -113,6 +204,7 @@ export default function ComunicadosAdmin() {
     setTitulo("");
     setDescricao("");
     setArquivo(null);
+    setAgenda(AGENDA_VAZIA);
     if (inputArquivo.current) inputArquivo.current.value = "";
   };
 
@@ -125,11 +217,22 @@ export default function ComunicadosAdmin() {
       });
       return;
     }
+    if (!periodoValido(agenda)) {
+      toast({
+        title: "Período inválido",
+        description: "A data final não pode ser antes da data de início.",
+        status: "warning",
+      });
+      return;
+    }
     setEnviando(true);
     try {
       const form = new FormData();
       form.append("titulo", titulo);
       form.append("descricao", descricao);
+      form.append("inicioEm", agenda.inicioEm);
+      form.append("fimEm", agenda.fimEm);
+      form.append("perfis", agenda.perfis.join(","));
       if (arquivo) form.append("file", arquivo);
       const resp = await fetch("/api/comunicado", {
         method: "POST",
@@ -147,7 +250,10 @@ export default function ComunicadosAdmin() {
       }
       toast({
         title: "Comunicado publicado",
-        description: "Os usuários verão ao entrar no sistema.",
+        description:
+          agenda.inicioEm && agenda.inicioEm > hoje()
+            ? `Começa a aparecer em ${diaBr(agenda.inicioEm)}.`
+            : "Os usuários verão ao entrar no sistema.",
         status: "success",
       });
       limparForm();
@@ -176,6 +282,60 @@ export default function ComunicadosAdmin() {
         l.map((x) => (x.id === c.id ? { ...x, ativo: c.ativo } : x)),
       );
       toast({ title: "Não foi possível alterar", status: "error" });
+    }
+  };
+
+  const abrirEdicao = (c: Comunicado) => {
+    setEditando(c);
+    setEdicao({
+      titulo: c.titulo ?? "",
+      descricao: c.descricao ?? "",
+      inicioEm: dia(c.inicioEm),
+      fimEm: dia(c.fimEm),
+      perfis: c.perfis ?? [],
+    });
+  };
+
+  const salvarEdicao = async () => {
+    if (!editando) return;
+    if (!periodoValido(edicao)) {
+      toast({
+        title: "Período inválido",
+        description: "A data final não pode ser antes da data de início.",
+        status: "warning",
+      });
+      return;
+    }
+    setSalvandoEdicao(true);
+    try {
+      const resp = await fetch(`/api/comunicado/${editando.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(edicao),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(
+          Array.isArray(data.message)
+            ? data.message.join(", ")
+            : data.message || "Erro ao salvar",
+        );
+      }
+      setLista((l) =>
+        l.map((x) =>
+          x.id === editando.id ? { ...x, ...data, lidos: x.lidos } : x,
+        ),
+      );
+      setEditando(null);
+      toast({ title: "Comunicado atualizado", status: "success" });
+    } catch (error: any) {
+      toast({
+        title: "Erro ao salvar",
+        description: error.message,
+        status: "error",
+      });
+    } finally {
+      setSalvandoEdicao(false);
     }
   };
 
@@ -259,6 +419,7 @@ export default function ComunicadosAdmin() {
                 JPG, PNG, WEBP, GIF, MP4, WEBM ou MOV, até {MAX_MB} MB.
               </FormHelperText>
             </FormControl>
+            <CamposAgenda valor={agenda} onChange={setAgenda} />
             <HStack>
               <Button
                 leftIcon={<FiUpload />}
@@ -271,7 +432,11 @@ export default function ComunicadosAdmin() {
               >
                 Publicar
               </Button>
-              <Button variant="ghost" onClick={limparForm} isDisabled={enviando}>
+              <Button
+                variant="ghost"
+                onClick={limparForm}
+                isDisabled={enviando}
+              >
                 Limpar
               </Button>
             </HStack>
@@ -372,8 +537,8 @@ export default function ComunicadosAdmin() {
                   <Text fontWeight="bold" noOfLines={1}>
                     {c.titulo || "(sem título)"}
                   </Text>
-                  <Badge colorScheme={c.ativo ? "green" : "gray"}>
-                    {c.ativo ? "Ativo" : "Desativado"}
+                  <Badge colorScheme={situacao(c).cor}>
+                    {situacao(c).texto}
                   </Badge>
                 </Flex>
                 {c.descricao && (
@@ -382,8 +547,19 @@ export default function ComunicadosAdmin() {
                   </Text>
                 )}
                 <Text fontSize="xs" color="gray.500" mt={1}>
-                  Publicado em {new Date(c.createdAt).toLocaleString("pt-BR")}{" "}
-                  · {c.lidos ?? 0} usuário(s) marcaram como lido
+                  {c.inicioEm || c.fimEm
+                    ? `Período: ${c.inicioEm ? diaBr(c.inicioEm) : "já"} até ${
+                        c.fimEm ? diaBr(c.fimEm) : "sem fim"
+                      } · `
+                    : ""}
+                  Para:{" "}
+                  {c.perfis?.length
+                    ? c.perfis.map(nomePerfil).join(", ")
+                    : "todos"}
+                </Text>
+                <Text fontSize="xs" color="gray.500">
+                  Publicado em {new Date(c.createdAt).toLocaleString("pt-BR")} ·{" "}
+                  {c.lidos ?? 0} usuário(s) marcaram como lido
                 </Text>
               </Box>
 
@@ -404,6 +580,15 @@ export default function ComunicadosAdmin() {
                     size="sm"
                     variant="outline"
                     onClick={() => setVisualizar(c)}
+                  />
+                </Tooltip>
+                <Tooltip label="Editar">
+                  <IconButton
+                    aria-label="Editar"
+                    icon={<FiEdit2 />}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => abrirEdicao(c)}
                   />
                 </Tooltip>
                 <Tooltip label="Excluir">
@@ -435,11 +620,73 @@ export default function ComunicadosAdmin() {
       >
         <ModalOverlay />
         <ModalContent mx={3}>
-          <ModalHeader pr={12}>{visualizar?.titulo || "Comunicado"}</ModalHeader>
+          <ModalHeader pr={12}>
+            {visualizar?.titulo || "Comunicado"}
+          </ModalHeader>
           <ModalCloseButton />
           <ModalBody pb={6}>
             {visualizar && <ComunicadoConteudo comunicado={visualizar} />}
           </ModalBody>
+        </ModalContent>
+      </Modal>
+
+      {/* Edição: texto, período e público (a mídia não muda) */}
+      <Modal
+        isOpen={!!editando}
+        onClose={() => setEditando(null)}
+        size="xl"
+        scrollBehavior="inside"
+      >
+        <ModalOverlay />
+        <ModalContent mx={3}>
+          <ModalHeader>Editar comunicado</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <Stack spacing={4}>
+              <FormControl>
+                <FormLabel>Título (opcional)</FormLabel>
+                <Input
+                  value={edicao.titulo}
+                  maxLength={150}
+                  onChange={(e) =>
+                    setEdicao({ ...edicao, titulo: e.target.value })
+                  }
+                />
+              </FormControl>
+              <FormControl>
+                <FormLabel>Descrição (opcional)</FormLabel>
+                <Textarea
+                  value={edicao.descricao}
+                  maxLength={5000}
+                  rows={4}
+                  onChange={(e) =>
+                    setEdicao({ ...edicao, descricao: e.target.value })
+                  }
+                />
+              </FormControl>
+              <CamposAgenda
+                valor={edicao}
+                onChange={(v) => setEdicao({ ...edicao, ...v })}
+              />
+              <Text fontSize="xs" color="gray.500">
+                Para trocar a imagem ou o vídeo, exclua e publique de novo.
+              </Text>
+            </Stack>
+          </ModalBody>
+          <ModalFooter gap={3}>
+            <Button variant="ghost" onClick={() => setEditando(null)}>
+              Cancelar
+            </Button>
+            <Button
+              colorScheme="green"
+              bg="#00713D"
+              _hover={{ bg: "#005a31" }}
+              onClick={salvarEdicao}
+              isLoading={salvandoEdicao}
+            >
+              Salvar
+            </Button>
+          </ModalFooter>
         </ModalContent>
       </Modal>
 
@@ -454,8 +701,8 @@ export default function ComunicadosAdmin() {
           <AlertDialogContent mx={3}>
             <AlertDialogHeader>Excluir comunicado?</AlertDialogHeader>
             <AlertDialogBody>
-              O comunicado e o arquivo serão apagados. Para só parar de
-              mostrar, use o botão de desativar.
+              O comunicado e o arquivo serão apagados. Para só parar de mostrar,
+              use o botão de desativar.
             </AlertDialogBody>
             <AlertDialogFooter>
               <Button ref={cancelarRef} onClick={confirmar.onClose}>

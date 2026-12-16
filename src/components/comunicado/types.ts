@@ -9,4 +9,7 @@ export interface Comunicado {
   // só na lista do admin
   ativo?: boolean;
   lidos?: number;
+  inicioEm?: string | null;
+  fimEm?: string | null;
+  perfis?: string[];
 }
