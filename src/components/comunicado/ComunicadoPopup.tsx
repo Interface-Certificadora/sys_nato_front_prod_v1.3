@@ -99,7 +99,7 @@ export default function ComunicadoPopup() {
         </ModalHeader>
         <ModalCloseButton isDisabled={salvando} />
         <ModalBody>
-          <ComunicadoConteudo comunicado={atual} />
+          <ComunicadoConteudo comunicado={atual} autoPlay />
         </ModalBody>
         <ModalFooter>
           <Flex
